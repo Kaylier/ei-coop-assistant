@@ -1,22 +1,22 @@
 <template>
-    <section class="loading" @focusin="focused = true" @focusout="focused = false">
+    <section class="loading">
         <div v-if="Object.keys(savedEIDS.value).length > 1" id="saved-eids">
             <div v-for="[key, label] in Object.entries(savedEIDS.value)" :key="key">
-                <button id="load-saved-eid" @click="loadSavedEid(key);">
+                <button class="load" @click="loadSavedEid(key)">
                 Load {{ label || key }}
                 </button>
-                <button id="edit-saved-eid" @click="renameSavedEid(key, label)">✎</button>
+                <button class="edit" :aria-label="`Rename or remove ${label || key}`" @click="renameSavedEid(key, label)">✎</button>
             </div>
         </div>
-        <form action="javascript:void(0);" id="eid">
+        <form id="eid" @submit.prevent="fetchEid(eid)">
             <input type="text"
                    placeholder="EIxxxxxxxxxxxxxxxx"
-                   :class="{ invalid: !checkEID(eid), concealed: !focused }"
+                   :class="{ invalid: !checkEID(eid) }"
                    v-model="eid"
                    />
             <button :disabled="!checkEID(eid) || isLoadingEID"
                     :class="{ invalid: !checkEID(eid), 'tooltip-icon': !checkEID(eid) }"
-                    @click="fetch(eid)">
+                    >
                 Load from EID
                 <span v-if="!checkEID(eid)" class="tooltip-text invalid-text">
                     Player EID must be of the form<br/>
@@ -24,14 +24,14 @@
                 </span>
             </button>
         </form>
-        <div v-if="isLoadingEID" class="active-text">
+        <div v-if="isLoadingEID" class="status active-text">
             <img src="/img/icons/loading.svg" />
         </div>
-        <pre v-else-if="errorMsg" class="invalid-text" style="white-space:preserve">{{ errorMsg || "Error" }}</pre>
-        <div v-else-if="!userData || !userData.items" class="invalid-text">
+        <pre v-else-if="errorMsg" class="invalid-text">{{ errorMsg }}</pre>
+        <div v-else-if="!userData || !userData.items" class="status invalid-text">
             No inventory loaded
         </div>
-        <div v-else-if="userData.items.length" class="valid-text">
+        <div v-else-if="userData.items.length" class="status valid-text">
             {{ itemCount.toLocaleString() }} items loaded - {{ userData.date.toLocaleString() }}
             <span v-if="Date.now() - userData.date.getTime() > 3600000*24*7" tabindex="0" class="tooltip-icon warning-text">
                 ⚠
@@ -45,7 +45,7 @@
                 Colleggtible bonuses will be ignored, failed to detect them.
             </span>
         </div>
-        <div v-else class="invalid-text">
+        <div v-else class="status invalid-text">
             Empty inventory
         </div>
     </section>
@@ -61,8 +61,6 @@ import { Effects } from '@/scripts/effects.ts';
 import type { EffectKey } from '@/scripts/effects.ts';
 
 const userData = defineModel<T.UserData>({ required: true });
-
-const focused = ref<boolean>(false);
 
 const eid = ref<string>("");
 const isLoadingEID = ref<boolean>(false);
@@ -139,11 +137,11 @@ async function load(eid: string, reload: boolean) {
         // User data found in localStorage, use it
         userData.value = loaded;
     } else if (checkEID(eid)) {
-        await fetch(eid);
+        await fetchEid(eid);
     }
 }
 
-async function fetch(eid: string) {
+async function fetchEid(eid: string) {
     if (!checkEID(eid))
         throw new Error("Invalid EID format");
 
@@ -185,16 +183,25 @@ async function fetch(eid: string) {
     display: flex;
     flex-direction: column;
     align-items: center;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 #saved-eids {
     display: flex;
     flex-flow: row wrap;
-    gap: 1em;
+    justify-content: center;
+    align-content: center;
+    gap: 0.75rem;
+    min-height: 2.25rem;
+}
+
+#saved-eids > div {
+    display: flex;
 }
 
 #saved-eids button {
-    padding: 0.4em 0.4em 0.4em 0.4em;
+    padding: 0.4em;
 }
 
 #saved-eids button:first-child {
@@ -205,36 +212,40 @@ async function fetch(eid: string) {
     border-radius: 0 10px 10px 0;
 }
 
-#saved-eids #load-saved-eid {
+#saved-eids .load {
     padding-inline: 0.8em;
 }
 
-#saved-eids #edit-saved-eid {
+#saved-eids .edit {
+    flex: none;
     background-color: var(--invalid-color);
 }
 
-#saved-eids #edit-saved-eid:hover {
+#saved-eids .edit:hover {
     background-color: var(--invalid-hover-color);
 }
 
 #eid {
     display: flex;
-    flex-flow: row nowrap;
+    box-sizing: border-box;
+    max-width: 100%;
     padding: 1em;
 }
 
 #eid input, #eid button {
-    width: 10.2em;
+    box-sizing: border-box;
+    width: 13.2em;
+    max-width: 100%;
     padding: 0.75em 1.5em;
     font-size: 0.95em;
-    box-sizing: content-box;
 }
 
 #eid input {
     border-radius: 10px 0 0 10px;
 }
 
-#eid input.concealed:not(:placeholder-shown) {
+/* Conceal the EID unless something in this component has focus */
+.loading:not(:focus-within) #eid input:not(:placeholder-shown) {
     color: transparent;
     text-shadow: 0 0 .5em var(--text-color);
     text-align: center;
@@ -245,9 +256,9 @@ async function fetch(eid: string) {
     border-radius: 0 10px 10px 0;
 }
 
-@media (max-width: 26em) {
+@media (max-width: 29em) {
     #eid {
-        flex-flow: column nowrap;
+        flex-direction: column;
     }
 
     #eid input {
@@ -259,9 +270,12 @@ async function fetch(eid: string) {
     }
 }
 
+.loading pre {
+    white-space: pre-wrap;
+}
 
-.loading div {
-    margin: auto;
+/* Message line: keeps its height whether it holds text or the spinner */
+.status {
     font-size: 0.75em;
     font-style: italic;
     min-height: 3em;
@@ -276,4 +290,3 @@ async function fetch(eid: string) {
 }
 
 </style>
-

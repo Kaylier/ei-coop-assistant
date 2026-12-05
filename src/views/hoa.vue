@@ -1,10 +1,10 @@
 <template>
     <load-eid v-model="userData"/>
 
-    <a class="quick-link smartphone-only" href="#artifacts">go to artifacts</a>
+    <a v-if="sets.length" class="quick-link" href="#artifacts">go to artifacts</a>
 
     <section class="inputs">
-        <setting-switch :hide="!virtueGrid.length"
+        <setting-switch :hide="!userData?.virtueItems.length"
                         label="Path of"
                         id="farm"
                         v-model="farmSetting"
@@ -14,7 +14,7 @@
                                   ]"/>
     </section>
 
-    <section v-if="userData && farmSetting.value == 0" class="main">
+    <section v-if="userData" class="main">
         <div v-if="sets.length" class="sets" id="sets">
             <inventory-frame v-for="set in sets"
                              :key="JSON.stringify(set)"
@@ -24,18 +24,12 @@
                              :column="4" :row="1"
                              />
         </div>
-        <div v-if="grid.length" class="grid-container" id="artifacts">
-            <div class="grid" :style="`width: ${column*4}rem;`">
-                <inventory-frame :artifacts="grid" :column="column" />
-            </div>
-        </div>
-    </section>
-
-    <section v-if="userData && farmSetting.value == 1" class="main">
-        <div v-if="virtueGrid.length" class="grid-container" id="artifacts">
-            <div class="grid" :style="`width: ${virtueColumn*4}rem;`">
-                <inventory-frame :artifacts="virtueGrid" :column="virtueColumn" />
-            </div>
+        <div v-if="boxes.length" class="inventory" id="artifacts" :style="{ '--longest': boxes[0].columns }">
+            <inventory-frame v-for="box in boxes"
+                             :key="box.category"
+                             :artifacts="box.items"
+                             :style="{ '--wanted': box.columns }"
+                             />
         </div>
     </section>
 </template>
@@ -43,7 +37,7 @@
 <style scoped src="@/styles/hoa.css"></style>
 
 <script setup lang="ts">
-import { shallowRef, ref, watch } from 'vue';
+import { shallowRef, computed } from 'vue';
 import * as T from '@/scripts/types.ts';
 import { createSetting } from '@/scripts/settings.ts';
 
@@ -54,17 +48,29 @@ const farmSetting = createSetting<number>({
 });
 
 
-// Template variables declarations and default values
 const userData = shallowRef<T.UserData>();
-const grid     = ref<(T.Item | null)[]>([]);
-const sets     = ref<(T.Item | null)[][]>([]);
-const column   = ref<number>(16);
-const virtueGrid   = ref<(T.Item | null)[]>([]);
-const virtueColumn = ref<number>(16);
 
+// Sets belong to the Enlightenment path
+const sets = computed(() => farmSetting.value == 0 ? userData.value?.sets ?? [] : []);
 
-watch(userData, updateView);
+// Items of the selected path, one group per family
+const groups = computed(() => groupItems(farmSetting.value == 1 ? userData.value?.virtueItems
+                                                                : userData.value?.items));
 
+// Groups of a same category share a box: the artifact families, the stones, the ingredients.
+// In a box, each group ends its row (null), and `columns` is the length of the longest one.
+const boxes = computed(() => {
+    const categories = new Map<T.ItemCategory, T.Item[][]>();
+    for (const group of groups.value) {
+        const category = group[0].category;
+        categories.set(category, [...categories.get(category) ?? [], group]);
+    }
+    return [...categories].map(([category, categoryGroups]) => ({
+        category,
+        items: categoryGroups.flatMap<T.Item | null>((group, i) => i ? [null, ...group] : group),
+        columns: Math.max(...categoryGroups.map(group => group.length)),
+    }));
+});
 
 
 function isArtifact(item: T.Item): item is T.Artifact {
@@ -94,40 +100,7 @@ function countStones(item: T.Item): number {
                                               0);
 }
 
-/*
- * Update the view through grid and sets variables
- */
-function updateView() {
-    const sortedGroups = itemsToGrid(userData.value?.items ?? []);
-    column.value = Math.max(...Object.values(sortedGroups).map(arr => arr.length));
-
-    grid.value = [];
-    for (const group of sortedGroups) {
-        for (const item of group) {
-            grid.value.push(item);
-        }
-        while (grid.value.length % column.value) {
-            grid.value.push(null);
-        }
-    }
-
-    const virtueSortedGroups = itemsToGrid(userData.value?.virtueItems ?? []);
-    virtueColumn.value = Math.max(...Object.values(virtueSortedGroups).map(arr => arr.length));
-
-    virtueGrid.value = [];
-    for (const group of virtueSortedGroups) {
-        for (const item of group) {
-            virtueGrid.value.push(item);
-        }
-        while (virtueGrid.value.length % virtueColumn.value) {
-            virtueGrid.value.push(null);
-        }
-    }
-
-    sets.value = userData.value?.sets ?? [];
-}
-
-function itemsToGrid(items: T.Item[]): T.Item[][] {
+function groupItems(items?: T.Item[]): T.Item[][] {
 
     items = [...items ?? []].sort((a, b) =>
            a.category - b.category
@@ -139,7 +112,8 @@ function itemsToGrid(items: T.Item[]): T.Item[][] {
 
     const groups = new Map<string, T.Item[]>();
     for (const item of items) {
-        const key = `${item.category}-${item.family}`;
+        // Artifacts are grouped by family, while all stones are together, and all ingredients too
+        const key = isArtifact(item) ? `${item.category}-${item.family}` : `${item.category}`;
         if (!groups.has(key))
             groups.set(key, []);
         groups.get(key)!.push(item);

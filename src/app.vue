@@ -2,24 +2,24 @@
 
     <header>
         <nav>
-            <router-link to="/" class="router-link logo">
-                <img src="/favicon.png" id="logo-img" />
+            <router-link to="/" class="router-link logo" aria-label="Coop Assistant">
+                <img src="/favicon.png" id="logo-img" alt="" />
                 <h1>Coop Assistant</h1>
             </router-link>
-            <router-link to="/hoa" class="router-link">
-                <img src="/img/icons/hoa.png" />
+            <router-link to="/hoa" class="router-link" aria-label="Hall of Artifacts">
+                <img src="/img/icons/hoa.png" alt="" />
                 <span>Hall of Artifacts</span>
             </router-link>
-            <router-link to="/earning-set" class="router-link">
-                <img src="/img/icons/earning-set.png" />
+            <router-link to="/earning-set" class="router-link" aria-label="Earning">
+                <img src="/img/icons/earning-set.png" alt="" />
                 <span>Earning</span>
             </router-link>
-            <router-link to="/boosting-set" class="router-link">
-                <img src="/img/icons/boosting-set.png" />
+            <router-link to="/boosting-set" class="router-link" aria-label="Boosting">
+                <img src="/img/icons/boosting-set.png" alt="" />
                 <span>Boosting</span>
             </router-link>
-            <router-link to="/laying-set" class="router-link">
-                <img src="/img/icons/laying-set.png" />
+            <router-link to="/laying-set" class="router-link" aria-label="Laying">
+                <img src="/img/icons/laying-set.png" alt="" />
                 <span>Laying</span>
             </router-link>
         </nav>

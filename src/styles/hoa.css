@@ -1,9 +1,4 @@
-
-main .invalid-text {
-    margin: auto;
-}
-
-#inputs {
+.inputs {
     display: flex;
     flex-flow: row wrap;
     gap: 1em 3em;
@@ -13,26 +8,74 @@ main .invalid-text {
 }
 
 .main {
+    /* The size of an item: decided here, once. Everything below is derived from it, nothing shrinks it */
+    --cell: 3.5rem;
+    --gap: min(0.5vw, 0.4em);
     display: flex;
-    flex-flow: row wrap;
-    align-content: center;
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: 2em;
+    width: min(100% - 1em, 100rem);
 }
 
+/* 4 cells wide: never wraps, never shrinks */
 .sets {
+    flex: none;
     display: flex;
-    flex-flow: column nowrap;
-    gap: min(0.5vw, 0.4em);
+    flex-direction: column;
+    gap: var(--gap);
     padding: 0.4em;
-    overflow: auto;
     background: #333333;
     border-radius: 1.4em;
-    max-width: 50vw;
 }
 
-.grid {
-    max-width: 95vw;
+/* Beside the sets, taking the rest of the line */
+.inventory {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
 }
 
+/*
+ * Each box hugs its columns, a whole number of them, so it grows by steps as the line widens.
+ * The first box (the families) takes as many as fit, but no more than its longest group needs.
+ * The others (stones, ingredients) take as many as they have items, at least 4 and at most as
+ * many as the first box. Where `round()` is unknown, boxes just take the whole line.
+ *
+ * A grid has n columns only if it is at least `n * cell + (n-1) * gap` wide, which is exactly what
+ * a box is sized to. Lengths are rounded (to 1/64 px, or 1/60 px, for each column and gap), so
+ * without a tolerance, a box could lose a column. 1px is far above the rounding and far below a
+ * column, so it never adds one.
+ */
+.inventory > .frame {
+    --pitch: calc(var(--cell) + var(--gap));
+    --fit: calc(round(down, 100% - var(--gap), var(--pitch)) + var(--gap));
+    --main: min(var(--fit), calc(var(--longest) * var(--pitch) + var(--gap)));
+    box-sizing: border-box;
+    margin-inline: auto;
+    width: calc(clamp(calc(4 * var(--pitch) + var(--gap)),
+                      calc(var(--wanted) * var(--pitch) + var(--gap)),
+                      var(--main))
+                + 1px);
+}
 
+.quick-link {
+    display: none;
+}
+
+/*
+ * Below this width, the inventory goes under the sets, and the quick link is of use. One query for
+ * both keeps them in sync. It leaves room for the sets (about 17rem), the gap (2rem), 6 cells (21rem)
+ * and the page margin (1rem): it follows `--cell`, and a media query cannot read it.
+ */
+@media (width < 41rem) {
+    .inventory {
+        flex-basis: 100%;
+    }
+
+    .quick-link {
+        display: block;
+    }
+}
