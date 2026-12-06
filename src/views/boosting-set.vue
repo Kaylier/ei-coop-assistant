@@ -222,7 +222,12 @@ const durationBonusSetting = createSetting<number>({
 const startingPopulationSetting = createTextInputSetting<number>({
     localStorageKey: 'boosting-starting-population',
     defaultValue: 0,
-    parser: (s: string) => s ? parseNumber(s) : 0,
+    parser: (s: string) => {
+        const v = s ? parseNumber(s) : 0;
+        // parseNumber accepts things like '.' or '1e999'
+        if (!Number.isFinite(v)) throw new Error("Starting population is out of range");
+        return v;
+    },
     formatter: formatNumber,
     spinner: spinNumber,
 });

@@ -1,6 +1,6 @@
 <template>
     <div id="card-frame" @focusin="focused = true" @focusout="focused = false">
-        <div id="header-frame" @mousedown="expanded = timer.isRunning.value || !expanded">
+        <div id="header-frame" @mousedown="expanded = running || !expanded">
             <button v-if="pinned !== undefined || frozenProps" id="pin"
                     title="Mark as favourite"
                     @click="(e: Event) => emit('changed', !!frozenProps || !pinned)">
@@ -58,10 +58,10 @@
                            />
                 </template>
                 </g>
-                <g v-if="timer.isRunning.value"> <!-- Progress segment -->
+                <g v-if="progress"> <!-- Progress segment -->
                     <polygon class="details-graph-progress-segment"
-                             :points="`${timer.pTime*100-1},${DETAIL_GRAPH_RATIO*100-2}
-                                       ${timer.pPopulation*100-1},2
+                             :points="`${progress.pTime*100-1},${DETAIL_GRAPH_RATIO*100-2}
+                                       ${progress.pPopulation*100-1},2
                                        ${0},2
                                        ${0},${DETAIL_GRAPH_RATIO*100-2}`"
                              />
@@ -83,10 +83,12 @@
                 </g>
             </svg>
         </div>
-        <button v-if="notifications.length"
-                id="timer-button"
+        <button id="timer-button"
+            :class="{ invalid: !running && checkpoints.length === 0 }"
+                :title="running || checkpoints.length ? undefined :
+                        'Nothing to time: invalid starting population, or habs already full (see Show overfill)'"
                 @click="timerToggle">
-            {{ timer.isRunning.value ? `${formatTime(timer.elapsed.value)}` : 'start' }}
+            {{ running ? formatTime(BoostTimer.elapsed.value) : 'start' }}
         </button>
         <div class="tag-container-time">
             <span v-for="(segment, i) in segments.filter(x => x.time)"
@@ -102,12 +104,11 @@
 
 <script setup lang="ts">
 import * as T from '@/scripts/types.ts';
-import { ref, computed, onUnmounted } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { ref, computed } from 'vue';
 import { formatNumber, formatTime } from '@/scripts/utils.ts';
 import { focusRef } from '@/scripts/settings.ts';
 import * as Boost from '@/scripts/boosts.ts';
-import type { Ref } from 'vue';
+import * as BoostTimer from '@/scripts/boost-timer.ts';
 
 
 // Aspect ratio of detailed graph
@@ -128,29 +129,50 @@ const props = defineProps<{
     showOverfill?: boolean, // not shown if undefined
 }>();
 
-// When a timer is started, the current state is frozen
-const frozenProps = ref<null | {
+// When a timer is started, the current state is frozen. It is saved with the timer, so the card shows the same
+// when it is created again while the timer runs, instead of whatever its props are at that point (e.g. still loading)
+type Frozen = {
     boosts: typeof props.boosts;
     stats: typeof props.stats;
     dili: number;
     startPopulation?: number;
     pinned?: boolean;
-}>(null);
+    showOverfill?: boolean;
+};
+
+function isFrozen(x: unknown): x is Frozen {
+    // The saved timer may come from another version
+    const f = x as Partial<Frozen>;
+    return Array.isArray(f?.boosts) && Array.isArray(f?.stats) && typeof f?.dili === 'number';
+}
+
+// The timer itself lives in BoostTimer, this card shows it if it is its own (identified by its boosts)
+const timerKey = computed(() => props.boosts.map(b => `${b.id}:${b.amount ?? 1}:${b.streamlined ?? 1}`).join('+'));
+const timer = computed(() => BoostTimer.current.value?.key === timerKey.value ? BoostTimer.current.value : null);
+const running = computed(() => timer.value !== null);
+const frozenProps = computed(() => timer.value && isFrozen(timer.value.data) ? timer.value.data : null);
 
 const boosts = computed(() => (frozenProps.value ? frozenProps.value : props).boosts);
 const stats  = computed(() => (frozenProps.value ? frozenProps.value : props).stats);
 const dili   = computed(() => (frozenProps.value ? frozenProps.value : props).dili);
 const startPopulation = computed(() => (frozenProps.value ? frozenProps.value : props).startPopulation);
 const pinned = computed(() => (frozenProps.value ? frozenProps.value : props).pinned);
+const showOverfill = computed(() => (frozenProps.value ? frozenProps.value : props).showOverfill);
 
 
 // Logic for expanding to detailed view
 const expanded = ref<boolean>(false);
 const focused = focusRef();
-const collapsed = computed<boolean>(() => !expanded.value && !focused.value && !timer.isRunning.value);
+const collapsed = computed<boolean>(() => !expanded.value && !focused.value && !running.value);
 
 const focusedSegment = ref<number>();
 
+
+// Starting population, or null if it is not valid (no milestones then, hence no timer)
+const initialPopulation = computed(() => {
+    const x = startPopulation.value ?? 0;
+    return Number.isFinite(x) && x >= 0 ? x : null;
+});
 
 const tokenCost = computed(() => {
     let tot = 0;
@@ -176,6 +198,10 @@ type Milestone = {
 };
 
 const milestones = computed<Milestone[]>(() => {
+    // Nothing to show if the starting population is not valid, or if the habs start full while overfill is hidden
+    const startingPopulation = initialPopulation.value;
+    if (startingPopulation === null || stats.value.length === 0) return [];
+
     // Find the times when the boost state changes
     const times: number[] = [];
     const startTimes: number[] = [];
@@ -197,7 +223,7 @@ const milestones = computed<Milestone[]>(() => {
     let filled = false;
 
     // At each time threshold, calculate the increased population
-    let population = Math.max(startPopulation.value ?? 0, 0), prevTime = 0;
+    let population = startingPopulation, prevTime = 0;
 
     while (population >= habCapacity) {
         if (nextStatIdx === stats.value.length) {
@@ -238,12 +264,14 @@ const milestones = computed<Milestone[]>(() => {
             if (nextStatIdx === stats.value.length) {
                 // Milestone: We're out of IHR sets, we're done
                 if (!filled) {
-                    // Only register the first time we fill habs
-                    const speed = filled ? 'over' : (totalBoost ? 'fast' : 'slow');
-                    ret.push({ population: habCapacity, time: filledTime*dili.value, speed, type: 'filled' });
+                    // Only register the first time we fill habs, unless they were already full to begin with
+                    if (filledTime > 0) {
+                        const speed = totalBoost ? 'fast' : 'slow';
+                        ret.push({ population: habCapacity, time: filledTime*dili.value, speed, type: 'filled' });
+                    }
                     filled = true;
                 }
-                if (props.showOverfill) {
+                if (showOverfill.value) {
                     break;
                 } else {
                     return ret;
@@ -287,9 +315,9 @@ const segments = computed<Segment[]>(() => {
     if (milestones.value.length === 0) return ret;
 
     const maxTime = milestones.value.at(-1)!.time;
-    const maxPopulation = Math.max(props.stats.at(-1)!.habCapacity, milestones.value.at(-1)!.population);
+    const maxPopulation = Math.max(stats.value.at(-1)!.habCapacity, milestones.value.at(-1)!.population);
 
-    let prevTime = 0, prevPopulation = Math.max(startPopulation.value ?? 0, 0);
+    let prevTime = 0, prevPopulation = initialPopulation.value!;
 
     if (prevPopulation > 0) {
         ret.push({
@@ -323,8 +351,8 @@ const segments = computed<Segment[]>(() => {
 });
 
 
-// Notification data, time in second since timer start
-const notifications = computed<{ time: number, title: string, msg?: string }[]>(() => {
+// Checkpoints of the timer: when something has to be done, or at the end, in seconds since timer start
+const checkpoints = computed<BoostTimer.Checkpoint[]>(() => {
     const ret = [];
 
     for (const milestone of milestones.value) {
@@ -354,96 +382,34 @@ const notifications = computed<{ time: number, title: string, msg?: string }[]>(
     return ret.sort((a,b) => a.time - b.time);
 });
 
-const canNotify = 'Notification' in window;
+// Proportions of the total time and population reached by the running timer
+const progress = computed(() => {
+    const maxTime = milestones.value.at(-1)?.time;
+    if (!running.value || !maxTime) return null;
 
-const timer: {
-    elapsed: Ref<number>,
-    isRunning: Ref<boolean>,
-    intervalId: number|null,
-    startTimestamp: number,
-    notifications: { time: number, title?: string, msg?: string }[], // frozen notification data
-    pPopulation: number, // proportion of total population reached
-    pTime: number, // proportion of total time reached
-} = { elapsed: ref(0), isRunning: ref(false), intervalId: null, startTimestamp: 0, notifications: [], pPopulation: 0,
-pTime: 0 };
-
-onUnmounted(() => {
-    if (timer.intervalId != null) {
-        clearInterval(timer.intervalId);
+    const pTime = Math.min(BoostTimer.elapsed.value/60/maxTime, 1);
+    for (const segment of segments.value) {
+        if (pTime < segment.time0) continue;
+        const p = (pTime - segment.time0)/(segment.time1 - segment.time0);
+        return { pTime, pPopulation: p*(segment.population1 - segment.population0) + segment.population0 };
     }
-});
-
-onBeforeRouteLeave((to, from , next) => {
-    if (timer.isRunning.value) {
-        // If a timer is running, ask confirmation
-        if (!window.confirm("Do you really want to leave? A timer is running!")) {
-            next(false);
-            return false;
-        }
-    }
-    next();
+    return null;
 });
 
 function timerToggle() {
-    if (timer.isRunning.value) {
-        // stop timer
-        console.log("Stop timer");
-        timer.isRunning.value = false;
-        frozenProps.value = null;
-        if (timer.intervalId != null) {
-            clearInterval(timer.intervalId);
-            timer.intervalId = null;
-        }
-        timer.pTime = 0;
-        timer.pPopulation = 0;
-    } else {
-        // start timer
-        if (canNotify && Notification.permission === 'default') {
-            Notification.requestPermission();
-        }
-
-        timer.notifications = notifications.value;
-        if (timer.notifications.length === 0) return;
-
-        console.log("Start timer", timer.notifications);
-        timer.isRunning.value = true;
-        frozenProps.value = {
-            boosts: props.boosts.map(b => ({ ...b })),
-            stats:  props.stats.map(s => ({ ...s })),
-            dili: props.dili,
-            startPopulation: props.startPopulation,
-            pinned: true,
-        };
-        emit('changed', true);
-        timer.elapsed.value = 0;
-        timer.startTimestamp = Date.now();
-        timer.intervalId = window.setInterval(timerUpdate, 1000);
-        timerUpdate();
+    if (running.value) {
+        BoostTimer.stop();
+        return;
     }
-}
-
-function timerUpdate() {
-    const elapsed = (Date.now() - timer.startTimestamp)/1000;
-    timer.elapsed.value = elapsed;
-
-    timer.pTime = elapsed/(milestones.value.at(-1)?.time ?? 0)/60;
-    for (const segment of segments.value) {
-        if (timer.pTime < segment.time0) continue;
-        const p = (timer.pTime - segment.time0)/(segment.time1 - segment.time0);
-        timer.pPopulation = p*(segment.population1 - segment.population0) + segment.population0;
-        break;
-    }
-
-    if (timer.elapsed.value >= timer.notifications[0]?.time) {
-        if (canNotify && Notification.permission === 'granted') {
-            const { title, msg } = timer.notifications[0];
-            new Notification(title || "⏱️ eica", { body: msg, });
-        }
-        timer.notifications = timer.notifications.slice(1);
-        if (timer.notifications.length === 0 && timer.isRunning.value) {
-            timerToggle();
-        }
-    }
+    BoostTimer.start(timerKey.value, checkpoints.value, {
+        boosts: props.boosts.map(b => ({ ...b })),
+        stats:  props.stats.map(s => ({ ...s })),
+        dili: props.dili,
+        startPopulation: props.startPopulation,
+        pinned: true,
+        showOverfill: props.showOverfill,
+    } satisfies Frozen);
+    emit('changed', true);
 }
 
 </script>
